@@ -65,14 +65,10 @@ flowchart LR
 
 ```
 shopkeeper-copilot/
-├── README.md  <- you are here
-└── workflows/
-    ├── 1-setup-seed-grocery-catalog.json           <- one-time: creates + seeds the catalog sheet
-    ├── 2-grocery-customer-whatsapp-agent.json      <- customer-facing WhatsApp agent
-    └── 3-grocery-price-update-telegram-admin.json  <- owner-facing Telegram price updater
+└── README.md  <- you are here
 ```
 
-All three `.json` files are real, importable n8n workflow exports. Real credentials, IDs, and instance-specific details have been redacted and replaced with clearly marked placeholders (search for `<YOUR_` or `<redacted`) — reconnect your own before running.
+The architecture, node breakdown, and setup checklist above cover both workflows in full. The raw importable `.json` workflow exports (3 workflows: catalog setup, customer WhatsApp agent, owner Telegram price updater) are kept in a private repo and available for client engagements — [message me on WhatsApp](https://wa.me/+8801796553402) if you'd like the working files rather than just the write-up.
 
 ---
 
