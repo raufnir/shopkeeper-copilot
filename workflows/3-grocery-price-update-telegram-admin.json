@@ -1,0 +1,214 @@
+{
+  "id": "DyjqS8sqZkM90qfU",
+  "name": "Grocery Price Update (Telegram Admin)",
+  "active": true,
+  "description": "Lets the grocery owner update product prices (or add new products) via Telegram message; updates the same Google Sheets catalog the customer WhatsApp agent reads from.",
+  "nodes": [
+    {
+      "id": "d6369974-82b2-4fd6-b39d-3b45e6acac11",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.3,
+      "position": [0, 112],
+      "webhookId": "7fb32c86-f879-4d79-8822-86189624dc7f",
+      "parameters": { "updates": ["message"] }
+    },
+    {
+      "id": "ed6eb1e5-c3e0-42a5-addb-c34945135cd8",
+      "name": "Is Owner?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [224, 112],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "leftValue": "={{ String($json.message.from.id) }}",
+              "operator": { "type": "string", "operation": "equals" },
+              "rightValue": "<YOUR_TELEGRAM_CHAT_ID>"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "04c17159-0265-4a10-968e-2eaefd5be7e9",
+      "name": "Read Catalog For Update",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [448, 112],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "authentication": "oAuth2",
+        "documentId": { "__rl": true, "mode": "id", "value": "<YOUR_SHEET_ID>" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "Catalog" },
+        "options": {}
+      }
+    },
+    {
+      "id": "fa263769-4d6e-4ee9-bfb8-141d0acee0bb",
+      "name": "Format Product Names",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [672, 112],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const rows = $input.all().map(item => item.json);\nreturn [{ json: { productNames: rows.map(r => r['Product Name']).join(', ') } }];"
+      }
+    },
+    {
+      "id": "467f6fd9-056e-4052-bd8c-c349363053c3",
+      "name": "Extract Price Update",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [896, 112],
+      "parameters": {
+        "text": "={{ $('Telegram Trigger').first().json.message.text }}",
+        "schemaType": "fromAttributes",
+        "attributes": {
+          "attributes": [
+            {
+              "name": "product_name",
+              "type": "string",
+              "description": "The exact product name this message refers to. Match against the known catalog list in the system prompt even if the owner used different casing, a plural, or a minor typo - return the catalog's exact spelling when there is a match.",
+              "required": false
+            },
+            {
+              "name": "new_price",
+              "type": "number",
+              "description": "The new numeric price mentioned in the message",
+              "required": false
+            },
+            {
+              "name": "is_new_product",
+              "type": "boolean",
+              "description": "true if this product is not in the known catalog list (a brand new item), false if it matches an existing product",
+              "required": false
+            }
+          ]
+        },
+        "options": {
+          "systemPromptTemplate": "=Extract the product name and new price from the owner's grocery-store price-update message.\nKnown current catalog products: {{ $json.productNames }}\nMatch product_name against this list case-insensitively and fix minor typos, returning the catalog's exact spelling when there is a match. If the message describes a product NOT in this list, set is_new_product to true and extract the name as written."
+        }
+      }
+    },
+    {
+      "id": "1f5c08d9-2dd3-4f16-8c0f-677358e07300",
+      "name": "Extractor Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [976, 336],
+      "parameters": { "model": "openai/gpt-5.4" }
+    },
+    {
+      "id": "b77de0b5-e011-4578-8278-f5aa5b3ea935",
+      "name": "Resolve Old Price",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1248, 112],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const extracted = $input.first().json;\nconst catalogRows = $('Read Catalog For Update').all().map(i => i.json);\nconst match = catalogRows.find(r => String(r['Product Name'] || '').toLowerCase() === String(extracted.product_name || '').toLowerCase());\nreturn [{ json: {\n  product_name: extracted.product_name,\n  new_price: extracted.new_price,\n  is_new_product: extracted.is_new_product,\n  old_price: match ? match['Price'] : null,\n  found: !!match || extracted.is_new_product === true,\n} }];"
+      }
+    },
+    {
+      "id": "2c6cc81c-662e-47d2-9f61-243c5d99df69",
+      "name": "Has Valid Update?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [1472, 112],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            { "leftValue": "={{ $json.product_name }}", "operator": { "type": "string", "operation": "notEmpty" }, "rightValue": "" },
+            { "leftValue": "={{ $json.new_price }}", "operator": { "type": "number", "operation": "exists" }, "rightValue": "" },
+            { "leftValue": "={{ $json.found }}", "operator": { "type": "boolean", "operation": "true" }, "rightValue": "" }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "d951f06c-639a-4274-9b62-75f196ac5988",
+      "name": "Update Catalog Price",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1696, 16],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "authentication": "oAuth2",
+        "documentId": { "__rl": true, "mode": "id", "value": "<YOUR_SHEET_ID>" },
+        "sheetName": { "__rl": true, "mode": "name", "value": "Catalog" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Product Name": "={{ $json.product_name }}",
+            "Price": "={{ $json.new_price }}",
+            "Last Updated": "={{ $now.toISO() }}"
+          },
+          "schema": [
+            { "id": "Product Name", "displayName": "Product Name", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Price", "displayName": "Price", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "Last Updated", "displayName": "Last Updated", "required": false, "defaultMatch": false, "display": true, "type": "string", "canBeUsedToMatch": false }
+          ],
+          "matchingColumns": ["Product Name"]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2b9712ac-78fe-4467-aea9-5ff3a7461a12",
+      "name": "Send Confirmation",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1920, 16],
+      "webhookId": "2bebef60-cc77-4b43-a81d-e597192ecad2",
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
+        "text": "={{ $('Resolve Old Price').item.json.old_price ? ('Updated ' + $('Resolve Old Price').item.json.product_name + ': ' + $('Resolve Old Price').item.json.old_price + ' -> ' + $('Resolve Old Price').item.json.new_price) : ('Added ' + $('Resolve Old Price').item.json.product_name + ' at ' + $('Resolve Old Price').item.json.new_price) }}",
+        "additionalFields": { "appendAttribution": false }
+      }
+    },
+    {
+      "id": "5e02e29e-87ef-48e0-a14a-199620290e26",
+      "name": "Send Clarification",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [1696, 208],
+      "webhookId": "f9e6180a-39d3-4ae9-918a-f74a874c98b8",
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
+        "text": "Couldn't match that to a product - please reply with the exact product name and new price, e.g. 'Tomato is now 45'.",
+        "additionalFields": { "appendAttribution": false }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": { "main": [[{ "node": "Is Owner?", "type": "main", "index": 0 }]] },
+    "Is Owner?": { "main": [[{ "node": "Read Catalog For Update", "type": "main", "index": 0 }]] },
+    "Read Catalog For Update": { "main": [[{ "node": "Format Product Names", "type": "main", "index": 0 }]] },
+    "Format Product Names": { "main": [[{ "node": "Extract Price Update", "type": "main", "index": 0 }]] },
+    "Extract Price Update": { "main": [[{ "node": "Resolve Old Price", "type": "main", "index": 0 }]] },
+    "Extractor Model": { "ai_languageModel": [[{ "node": "Extract Price Update", "type": "ai_languageModel", "index": 0 }]] },
+    "Resolve Old Price": { "main": [[{ "node": "Has Valid Update?", "type": "main", "index": 0 }]] },
+    "Has Valid Update?": {
+      "main": [
+        [{ "node": "Update Catalog Price", "type": "main", "index": 0 }],
+        [{ "node": "Send Clarification", "type": "main", "index": 0 }]
+      ]
+    },
+    "Update Catalog Price": { "main": [[{ "node": "Send Confirmation", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}
